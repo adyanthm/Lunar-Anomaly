@@ -21,7 +21,7 @@ PLAYER_DRAG = 0.15
 
 # Camera Lerp
 CAMERA_SPEED = 0.08 # Slightly slower for that heavy feel
-DEATH_HEIGHT = -500
+DEATH_HEIGHT = -200
 
 # Assets paths
 BASE_PATH = r"c:\Users\adyan\Desktop\AdyApps\2dgames\turtlegame\assets"
@@ -151,6 +151,20 @@ class MyGame(arcade.Window):
             bold=True,
             anchor_y="top"
         )
+
+    def respawn(self):
+        """Reset player to start without laggy setup."""
+        self.player_sprite.center_x = 200
+        self.player_sprite.center_y = 500
+        self.player_sprite.change_x = 0
+        self.player_sprite.change_y = 0
+        
+        # Snap camera instantly
+        new_x = max(self.width/2, self.player_sprite.center_x)
+        self.camera.position = (new_x, self.player_sprite.center_y)
+        
+        # Flash or particles here if we wanted, but keeping it smooth for now.
+        self.spawn_dust(self.player_sprite.center_x, self.player_sprite.center_y, dy=5, count=20)
 
     def _setup_background(self):
         # Layer 1: Custom Sky
@@ -344,7 +358,7 @@ class MyGame(arcade.Window):
 
         # Void check & Respawn
         if self.player_sprite.center_y < DEATH_HEIGHT:
-            self.setup()
+            self.respawn()
 
     def on_key_press(self, key, modifiers):
         if key in [arcade.key.UP, arcade.key.W, arcade.key.SPACE]:
