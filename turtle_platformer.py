@@ -6,9 +6,9 @@ import math
 from typing import Optional, List
 
 # Constants
-SCREEN_WIDTH = 1000
-SCREEN_HEIGHT = 650
-SCREEN_TITLE = "Turtle Souls: Silksong Silk Edition"
+SCREEN_WIDTH = 1300
+SCREEN_HEIGHT = 660
+SCREEN_TITLE = "LUNAR ANOMALY"
 
 # Scaling & Physics
 CHARACTER_SCALING = 0.31
@@ -18,6 +18,10 @@ PLAYER_MOVEMENT_SPEED = 6
 GRAVITY = 1.2
 PLAYER_JUMP_SPEED = 22
 PLAYER_DRAG = 0.15
+
+# MAW & LEECH CONSTANTS
+MAW_SPEED = 1.6
+PARASITE_SCALING = 0.12
 
 # Camera Lerp
 CAMERA_SPEED = 0.08 # Slightly slower for that heavy feel
@@ -58,6 +62,24 @@ class Particle(arcade.Sprite):
         self.alpha = int(255 * (self.lifetime / self.max_lifetime))
         if self.lifetime <= 0:
             self.remove_from_sprite_lists()
+
+class SlimeEnemy(arcade.Sprite):
+    def __init__(self, x, y):
+        super().__init__()
+        self.rest_texture = arcade.load_texture(os.path.join(BASE_PATH, "Sprites", "Enemies", "Default", "slime_normal_rest.png"))
+        self.walk_texture = arcade.load_texture(os.path.join(BASE_PATH, "Sprites", "Enemies", "Default", "slime_normal_walk_a.png"))
+        self.texture = self.rest_texture
+        self.scale = 1.0
+        self.center_x = x
+        self.center_y = y
+
+    def update(self, delta_time: float = 1/60):
+        super().update()
+        # Visual feedback: if moving (knocked?) change texture
+        if abs(self.change_x) > 0.1 or abs(self.change_y) > 0.1:
+            self.texture = self.walk_texture
+        else:
+            self.texture = self.rest_texture
 
 class PlayerCharacter(arcade.Sprite):
     def __init__(self):
@@ -108,11 +130,14 @@ class MyGame(arcade.Window):
         self.item_list: arcade.SpriteList = arcade.SpriteList()
         self.decor_list: arcade.SpriteList = arcade.SpriteList()
         self.particle_list: arcade.SpriteList = arcade.SpriteList()
+        self.leech_list: arcade.SpriteList = arcade.SpriteList()
         
         self.player_sprite = PlayerCharacter()
+        self.maw_x = -500.0 # Force float
         self.physics_engine: Optional[arcade.PhysicsEnginePlatformer] = None
         self.energy = 1.0
         self.display_energy = 1.0 # For smooth bar movement
+        self.stun_timer = 0.0
         self.game_over = False
         self.won = False
         self.winning_sequence = False
@@ -120,6 +145,7 @@ class MyGame(arcade.Window):
         self.timer = 0.0
         self.finish_time = 0.0
         self.max_dist = 0
+        self.menu_active = True # Game starts at menu
         self.time_accum = 0.0 # For animations
         self.was_on_ground = True # For landing effects
         self.left_pressed = False
@@ -129,7 +155,38 @@ class MyGame(arcade.Window):
         self.bg_camera_far = arcade.camera.Camera2D()
         self.gui_camera = arcade.camera.Camera2D()
         
+        # System cursors
+        self.cursor_hand = self.get_system_mouse_cursor(self.CURSOR_HAND)
+        self.cursor_default = self.get_system_mouse_cursor(self.CURSOR_DEFAULT)
+        
         self.bg_color = (10, 8, 18) # Deep void
+
+        # AAA UI Theme
+        # Title with thicker glow
+        self.title_label = arcade.Text(
+            "LUNAR ANOMALY", SCREEN_WIDTH/2, SCREEN_HEIGHT/2 + 100,
+            arcade.color.WHITE, 86, font_name="Arial", anchor_x="center", bold=True
+        )
+        self.title_glow = arcade.Text(
+            "LUNAR ANOMALY", SCREEN_WIDTH/2, SCREEN_HEIGHT/2 + 100,
+            (0, 255, 200, 40), 86, font_name="Arial", anchor_x="center", bold=True
+        )
+        self.btn_label = arcade.Text(
+            "START", SCREEN_WIDTH/2, SCREEN_HEIGHT/2 - 50,
+            (200, 200, 210), 22, font_name="Georgia", anchor_x="center", anchor_y="center"
+        )
+        self.resistance_label = arcade.Text(
+            "NIGHT RESISTANCE", 40, SCREEN_HEIGHT - 27, (180, 200, 220), 11, font_name="Georgia", bold=True
+        )
+        self.percentage_label = arcade.Text(
+            "", SCREEN_WIDTH - 45, SCREEN_HEIGHT - 53, (255, 255, 255), 15, font_name="Arial", anchor_x="right", anchor_y="center", bold=True
+        )
+        self.journey_label = arcade.Text(
+            "", SCREEN_WIDTH - 35, SCREEN_HEIGHT - 85, (200, 180, 230), 12, font_name="Arial", anchor_x="right", bold=True
+        )
+        self.time_label = arcade.Text(
+            "", SCREEN_WIDTH - 35, SCREEN_HEIGHT - 105, (150, 140, 180), 11, font_name="Arial", anchor_x="right"
+        )
 
     def setup(self):
         self.player_list.clear()
@@ -138,6 +195,11 @@ class MyGame(arcade.Window):
         self.decor_list.clear()
         self.bg_list_far.clear()
         self.particle_list.clear()
+        self.leech_list.clear()
+        self.maw_x = -500.0
+        self.shake_jumps = 0
+        self.mouse_x, self.mouse_y = 0, 0
+        self.set_mouse_cursor(self.cursor_default)
 
         # Set up player
         self.player_sprite = PlayerCharacter()
@@ -162,6 +224,7 @@ class MyGame(arcade.Window):
         self.was_on_ground = True
         self.left_pressed = False
         self.right_pressed = False
+        # self.menu_active = False # Start actual game play - REMOVED
 
     def respawn(self):
         """Reset player to start without laggy setup."""
@@ -227,7 +290,8 @@ class MyGame(arcade.Window):
                 heights.append(h)
 
         # 2. Place ground tiles based on neighbors
-        for x in range(map_width):
+        water_start_x = map_width - 30
+        for x in range(water_start_x): # Stop BEFORE water to prevent walking on bottom
             h_curr = heights[x]
             if h_curr == -1: # It's a gap!
                 continue
@@ -258,6 +322,11 @@ class MyGame(arcade.Window):
                     wall.center_x = x * tile_width
                     wall.center_y = y * tile_width + (tile_width / 2)
                     self.wall_list.append(wall)
+                    
+                    # Spawn Slime on top of random ground tiles
+                    if y == h_curr and random.random() < 0.05:
+                         slime = SlimeEnemy(wall.center_x, wall.top + 32)
+                         self.leech_list.append(slime)
 
             # Parkour / Floating chunks (Slightly rarer as difficulty increases)
             if x < map_width - 35: # Stop early to prepare for the leap
@@ -273,13 +342,16 @@ class MyGame(arcade.Window):
                              plant.center_x = pw.center_x
                              plant.center_y = pw.center_y + 60
                              self.item_list.append(plant)
+                             
+                             # Removed Leech spawning on floating platforms
 
         # Place the Final Flag on the last solid block
-        flag_x = (map_width - 31) * tile_width
-        flag_y = (heights[map_width - 31] + 1) * tile_width + (tile_width / 2)
+        flag_x = (water_start_x - 1) * tile_width
+        flag_y = (heights[water_start_x - 1] + 1) * tile_width + (tile_width / 2)
         flag = arcade.Sprite(flag_img, TILE_SCALING)
         flag.center_x = flag_x
         flag.center_y = flag_y
+        flag.properties["is_goal"] = True
         self.decor_list.append(flag)
 
         # Generate Water Body
@@ -293,6 +365,19 @@ class MyGame(arcade.Window):
                 if y == 1:
                     w.properties["is_water"] = True
                 self.item_list.append(w)
+    def trigger_death(self):
+        if self.game_over: return
+        self.game_over = True
+        self.player_sprite.visible = False
+        # Massive Spark Shower
+        px, py = self.player_sprite.center_x, self.player_sprite.center_y
+        for _ in range(250):
+            # Mint/Cyan sparks flying explosively outward
+            color = random.choice([arcade.color.MINT_GREEN, arcade.color.ELECTRIC_CYAN, arcade.color.AQUAMARINE, arcade.color.WHITE])
+            p = Particle(px, py, random.uniform(-15, 15), random.uniform(-5, 20), color=color, lifetime=random.randint(40, 90))
+            p.scale = random.uniform(0.4, 1.2)
+            self.particle_list.append(p)
+
     def spawn_dust(self, x, y, dy=2, count=5, color=arcade.color.WHITE):
         for _ in range(count):
             p = Particle(x, y, random.uniform(-1.5, 1.5), random.uniform(0, dy), color=color, lifetime=random.randint(20, 40))
@@ -301,18 +386,64 @@ class MyGame(arcade.Window):
     def on_draw(self):
         self.clear()
         
-        # 1. Far Parallax (Fixed to screen/fit to window)
+        # 1. Background
         self.gui_camera.use()
         self.bg_list_far.draw()
         
+        if self.menu_active:
+            # --- AAA START MENU ---
+            # Pulse math for smooth bobbing
+            pulse = math.sin(self.time_accum * 2)
+            
+            # Subtle gradient overlay
+            arcade.draw_lrbt_rectangle_filled(0, SCREEN_WIDTH, 0, SCREEN_HEIGHT, (5, 5, 15, 245)) 
+            
+            # Title (Animated Bobbing + Thicker Glow)
+            tx, ty = SCREEN_WIDTH / 2, (SCREEN_HEIGHT / 2 + 100) + (pulse * 5)
+            self.title_label.position = (tx, ty)
+            for ox, oy in [(-3,0), (3,0), (0,-3), (0,3), (-2,-2), (2,2), (-4,-4), (4,4), (-5,0), (5,0)]:
+                self.title_glow.position = (tx + ox, ty + oy)
+                self.title_glow.draw()
+            self.title_label.draw()
+
+            # Start Button
+            btn_w, btn_h = 200, 60
+            bx, by = SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2 - 50
+            
+            # Change mouse cursor over button
+            is_hovering = abs(self.mouse_x - bx) < btn_w/2 and abs(self.mouse_y - by) < btn_h/2
+            if is_hovering: self.set_mouse_cursor(self.cursor_hand)
+            else: self.set_mouse_cursor(self.cursor_default)
+            
+            # Box
+            arcade.draw_lrbt_rectangle_filled(bx - btn_w/2, bx + btn_w/2, by - btn_h/2, by + btn_h/2, (50, 50, 70))
+            arcade.draw_lrbt_rectangle_outline(bx - btn_w/2, bx + btn_w/2, by - btn_h/2, by + btn_h/2, (120, 120, 150), 2)
+            
+            # Button Text
+            self.btn_label.draw()
+            
+            return
+
         # 2. Game Layer
         self.camera.use()
         self.wall_list.draw()
         self.decor_list.draw()
         
         self.item_list.draw()
+        self.leech_list.draw()
         self.player_list.draw()
         self.particle_list.draw()
+
+        # [The Maw] - Foggy Storm Effect
+        # Draw many layers of semi-transparent rectangles
+        for i in range(25):
+             alpha = int(140 * (1.0 - i/25.0))
+             # Shift x slightly based on height-ish but mostly just layering
+             # Jitter for billowing effect
+             jitter = math.sin(self.time_accum * 1.5 + i * 0.5) * 20
+             rect_x = self.maw_x - (i * 20) + jitter
+             # Dark atmospheric color
+             arcade.draw_lrbt_rectangle_filled(rect_x - 2500, rect_x, -1000, 3000, (10, 15, 25, alpha))
         
         # Lighting Overlay (Vignette)
         self.gui_camera.use()
@@ -365,25 +496,48 @@ class MyGame(arcade.Window):
         arcade.draw_lrbt_rectangle_outline(bar_x, bar_x + bar_width, bar_y, bar_y + bar_height, (130, 130, 160, 150), 3)
 
         # Small label for the bar
-        arcade.draw_text("LIFE ENERGY", bar_x, bar_y + bar_height + 10, (180, 200, 220), 11, font_name="Georgia", bold=True)
+        self.resistance_label.draw()
+
+        # 7. Distance & Timer (Top Right - Purple Bar)
+        blocks_travelled = int(self.max_dist / 64)
+        pct = min(100.0, (blocks_travelled / 172.0) * 100.0)
         
-        # 7. Distance & Timer (Top Right - Glassmorphic Style)
-        dist_text = f"JOURNEY: {int(self.max_dist/100)}m"
-        time_text = f"TIME: {self.timer:.1f}s"
+        self.percentage_label.text = f"{int(pct)}%"
+        self.journey_label.text = f"BLOCKS: {blocks_travelled} / 172"
+        self.time_label.text = f"TIME: {self.timer:.1f}s"
         
-        box_w, box_h = 220, 75
-        box_x = SCREEN_WIDTH - 20 - box_w
-        box_y = SCREEN_HEIGHT - 90
+        pbar_width = 200
+        pbar_height = 26
+        pbar_x = SCREEN_WIDTH - 35 - pbar_width
+        pbar_y = SCREEN_HEIGHT - 66
         
-        # Soft Container
-        arcade.draw_lrbt_rectangle_filled(box_x - 5, box_x + box_w + 5, box_y - 5, box_y + box_h + 5, (20, 20, 25, 100))
-        arcade.draw_lrbt_rectangle_filled(box_x, box_x + box_w, box_y, box_y + box_h, (35, 30, 45, 200))
-        arcade.draw_lrbt_rectangle_outline(box_x, box_x + box_w, box_y, box_y + box_h, (130, 130, 160, 150), 2)
+        # Soft Container & Main Background
+        arcade.draw_lrbt_rectangle_filled(pbar_x - 4, pbar_x + pbar_width + 4, pbar_y - 4, pbar_y + pbar_height + 4, (15, 10, 25, 100))
+        arcade.draw_lrbt_rectangle_filled(pbar_x, pbar_x + pbar_width, pbar_y, pbar_y + pbar_height, (35, 25, 45, 230))
         
-        arcade.draw_text(dist_text, box_x + box_w - 15, box_y + 42, (200, 210, 230), 16, 
-                         font_name="Georgia", anchor_x="right", bold=True)
-        arcade.draw_text(time_text, box_x + box_w - 15, box_y + 15, (150, 160, 180), 13, 
-                         font_name="Georgia", anchor_x="right")
+        # Filling
+        pfill = pbar_width * (pct / 100.0)
+        if pfill > 0:
+            fill_color = (int(130 * (pct/100)), int(50), int(160 + 95 * (pct/100)), 255)
+            arcade.draw_lrbt_rectangle_filled(pbar_x, pbar_x + pfill, pbar_y, pbar_y + pbar_height, fill_color)
+            
+            # Stripes
+            sgap, swid = 30, 10
+            off = (self.time_accum * 50) % sgap
+            for i in range(-30, int(pfill), sgap):
+                sx = pbar_x + i + off
+                pts = [(sx, pbar_y), (sx + swid, pbar_y), (sx + swid + 8, pbar_y + pbar_height), (sx + 8, pbar_y + pbar_height)]
+                spts = [(max(pbar_x, min(pbar_x + pfill, px)), py) for px, py in pts]
+                if len(spts) == 4:
+                    arcade.draw_polygon_filled(spts, (220, 150, 255, 60))
+                
+        # Gloss & Outline
+        arcade.draw_lrbt_rectangle_filled(pbar_x, pbar_x + pbar_width, pbar_y + pbar_height/2, pbar_y + pbar_height, (255, 255, 255, 20))
+        arcade.draw_lrbt_rectangle_outline(pbar_x, pbar_x + pbar_width, pbar_y, pbar_y + pbar_height, (140, 110, 170, 150), 2)
+        
+        self.percentage_label.draw()
+        self.journey_label.draw()
+        self.time_label.draw()
 
         # Game Over Overlay
         if self.game_over:
@@ -422,8 +576,19 @@ class MyGame(arcade.Window):
                              font_name="Georgia", anchor_x="center", anchor_y="center")
     def on_update(self, delta_time):
         self.time_accum += delta_time
-        if self.game_over or self.won:
+        if self.menu_active:
+            return # Wait for player to press start
+
+        # The Maw (Wall of Death)
+        self.maw_x += MAW_SPEED
+        if self.player_sprite.left < self.maw_x and not self.game_over:
+            self.trigger_death()
+
+        if self.game_over:
+            self.particle_list.update()
             return # Stop all updates if game is over
+        if self.won:
+            return
 
         if self.winning_sequence:
             self.win_delay += delta_time
@@ -442,8 +607,10 @@ class MyGame(arcade.Window):
             # Subtle power multiplier (0.8 to 1.1 based on energy)
             energy_mult = 0.8 + (0.3 * self.energy)
             
-            # Apply movement
-            if self.left_pressed and not self.right_pressed:
+            # Stun and apply movement
+            if self.stun_timer > 0:
+                self.stun_timer -= delta_time
+            elif self.left_pressed and not self.right_pressed:
                 self.player_sprite.change_x = -PLAYER_MOVEMENT_SPEED * energy_mult
             elif self.right_pressed and not self.left_pressed:
                 self.player_sprite.change_x = PLAYER_MOVEMENT_SPEED * energy_mult
@@ -465,8 +632,27 @@ class MyGame(arcade.Window):
         self.player_sprite.update_animation(delta_time)
         self.particle_list.update()
         
+        # Slime Knockback Logic
+        slime_hits = arcade.check_for_collision_with_list(self.player_sprite, self.leech_list)
+        for slime in slime_hits:
+            # Heavy knockback away from slime
+            diff_x = self.player_sprite.center_x - slime.center_x
+            knock_dir = 1 if diff_x > 0 else -1
+            # We apply strong upward and horizontal velocity without forcing coordinates, to prevent physics breakage
+            self.player_sprite.change_x = knock_dir * 35 # High horizontal force
+            self.player_sprite.change_y = 18 # Strong upward pop
+
+            self.stun_timer = 0.4
+            
+            # Change slime visual
+            slime.texture = slime.walk_texture
+            
+        # Standard updates for non-attached slimes
+        self.leech_list.update()
+        
         # Energy Decay
-        self.energy -= ENERGY_DECAY * delta_time
+        decay_rate = ENERGY_DECAY
+        self.energy -= decay_rate * delta_time
         if self.energy < 0:
             self.energy = 0
             
@@ -511,12 +697,16 @@ class MyGame(arcade.Window):
         self.max_dist = max(self.max_dist, int(self.player_sprite.center_x))
 
         # Void check
-        if self.player_sprite.center_y < DEATH_HEIGHT or self.energy <= 0:
-            self.game_over = True
-            self.player_sprite.change_x = 0
-            self.player_sprite.change_y = 0
+        if (self.player_sprite.center_y < DEATH_HEIGHT or self.energy <= 0) and not self.game_over:
+            self.trigger_death()
 
     def on_key_press(self, key, modifiers):
+        if self.menu_active:
+            if key == arcade.key.SPACE or key == arcade.key.ENTER:
+                self.menu_active = False
+                self.setup() # starts game properly
+            return
+
         if self.game_over or self.won:
             if key == arcade.key.R or key == arcade.key.SPACE:
                 self.setup()
@@ -546,11 +736,21 @@ class MyGame(arcade.Window):
             self.right_pressed = False
 
     def on_mouse_press(self, x, y, button, modifiers):
+        if self.menu_active:
+             bx, by = SCREEN_WIDTH/2, SCREEN_HEIGHT/2 - 50
+             if abs(x - bx) < 100 and abs(y - by) < 30:
+                 self.menu_active = False
+                 self.setup()
+             return
+
         if self.game_over:
-            # Check if button clicked (centered at SCREEN_WIDTH/2, SCREEN_HEIGHT/2 - 50, size 200x60)
+           # Check if button clicked (centered at SCREEN_WIDTH/2, SCREEN_HEIGHT/2 - 50, size 200x60)
             bx, by = SCREEN_WIDTH/2, SCREEN_HEIGHT/2 - 50
             if abs(x - bx) < 100 and abs(y - by) < 30:
                 self.setup()
+
+    def on_mouse_motion(self, x, y, dx, dy):
+        self.mouse_x, self.mouse_y = x, y
 
 def main():
     game = MyGame()
