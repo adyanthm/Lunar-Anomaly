@@ -500,10 +500,11 @@ class MyGame(arcade.Window):
 
         # 7. Distance & Timer (Top Right - Purple Bar)
         blocks_travelled = int(self.max_dist / 64)
-        pct = min(100.0, (blocks_travelled / 172.0) * 100.0)
+        blocks_travelled = min(blocks_travelled, 269) # Cap at the final flag block
+        pct = min(100.0, (blocks_travelled / 269.0) * 100.0)
         
         self.percentage_label.text = f"{int(pct)}%"
-        self.journey_label.text = f"BLOCKS: {blocks_travelled} / 172"
+        self.journey_label.text = f"BLOCKS: {blocks_travelled} / 269"
         self.time_label.text = f"TIME: {self.timer:.1f}s"
         
         pbar_width = 200
