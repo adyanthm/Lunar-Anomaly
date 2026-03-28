@@ -569,7 +569,8 @@ class MyGame(arcade.Window):
             arcade.draw_text("YOU MADE IT!", SCREEN_WIDTH/2, SCREEN_HEIGHT/2 + 70, (200, 255, 210), 48, 
                              font_name="Georgia", anchor_x="center", anchor_y="center", bold=True)
             
-            finish_msg = f"Time: {self.finish_time:.2f}s | Distance: {int(self.max_dist/100)}m"
+            blocks_travelled = min(int(self.max_dist / 64), 269)
+            finish_msg = f"Time: {self.finish_time:.2f}s | Distance: {blocks_travelled} Blocks"
             arcade.draw_text(finish_msg, SCREEN_WIDTH/2, SCREEN_HEIGHT/2, (180, 220, 190), 24, 
                              font_name="Georgia", anchor_x="center", anchor_y="center")
             
