@@ -2,6 +2,8 @@
 
 A minimalist 2D survival platformer built with Python and the Arcade library. Traverse the mysterious dark terrain, maintain your bioluminescent energy, and outrun the lethal, encroaching "Maw."
 
+![Gameplay](gameplay.png)
+
 ## Installation
 
 Ensure you have Python 3.10 or higher installed, then install the required dependencies:
