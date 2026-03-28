@@ -30,7 +30,7 @@ ENERGY_DECAY = 0.08 # 2x slower
 PLANT_SCALING = 0.07 # Smaller
 
 # Assets paths
-BASE_PATH = r"c:\Users\adyan\Desktop\AdyApps\2dgames\turtlegame\assets"
+BASE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 SPRITES_PATH = os.path.join(BASE_PATH, "Sprites")
 TILES_PATH = os.path.join(SPRITES_PATH, "Tiles", "Double")
 CHARACTERS_PATH = os.path.join(SPRITES_PATH, "Characters", "Double")
