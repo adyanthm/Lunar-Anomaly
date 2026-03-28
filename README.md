@@ -15,7 +15,7 @@ pip install arcade
 To start the game, simply run the main script from your terminal:
 
 ```bash
-python main.py
+python run_game.py
 ```
 
 ## How to Play
